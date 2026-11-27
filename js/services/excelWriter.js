@@ -154,28 +154,31 @@ export class ExcelWriter {
         row.getCell(207).value = sched.deadlineSegmentsP || "";
         row.getCell(208).value = sched.deadlineSegmentsC || "";
 
-        // Режим сохранения изменений
+        // Внутри цикла записи строк в exportToProlog (когда saveChanges === true):
         if (saveChanges) {
+          // 1. Записываем список изменённых полей в колонку 220 (HL)
           if (sched.changedFields && sched.changedFields.length > 0) {
-            row.getCell(220).value = sched.changedFields.join(",");
-          }
-
-          // Цветовая подсветка строк «Світлофор»
-          let argbColor = null;
-          if (sched.endDate && !isNaN(sched.endDate.getTime())) {
-            argbColor = "FFFA8072"; // Salmon
-          } else if (sched.isNew) {
-            argbColor = "FF90EE90"; // LightGreen
+            row.getCell(220).value = sched.changedFields.join(',');
           } else if (sched.changed) {
-            argbColor = "FFFFFF00"; // Yellow
+            row.getCell(220).value = "Changed";
           }
 
-          if (argbColor) {
+          // 2. Закрашиваем строку в Excel (как ApplyRowStyles в Form1.vb)
+          let fillHex = null;
+          if (sched.endDate && !isNaN(new Date(sched.endDate).getTime())) {
+            fillHex = 'FFFA8072'; // Salmon (закрытые)
+          } else if (sched.isNew) {
+            fillHex = 'FF90EE90'; // LightGreen (новые)
+          } else if (sched.changed) {
+            fillHex = 'FFFFFF00'; // Yellow (изменённые)
+          }
+
+          if (fillHex) {
             for (let c = 1; c <= 208; c++) {
               row.getCell(c).fill = {
                 type: 'pattern',
                 pattern: 'solid',
-                fgColor: { argb: argbColor }
+                fgColor: { argb: fillHex }
               };
             }
           }

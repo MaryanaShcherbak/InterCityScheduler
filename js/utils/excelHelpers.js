@@ -3,6 +3,78 @@
  */
 export class ExcelHelpers {
   /**
+   * Извлекает цвет заливки ячейки (в формате RRGGBB) и определяет категорию: 'red' | 'yellow' | 'green' | null
+   */
+  static getCellColorCategory(sheet, row, col) {
+    if (!sheet) return null;
+    const cellAddr = XLSX.utils.encode_cell({ r: row - 1, c: col - 1 });
+    const cell = sheet[cellAddr];
+    if (!cell || !cell.s) return null;
+
+    const fg = cell.s.fgColor || cell.s.bgColor;
+    if (!fg) return null;
+
+    // 1. Если задан прямой RGB / ARGB (например, "FFFF0000" или "FA8072")
+    if (fg.rgb) {
+      let hex = String(fg.rgb).trim().replace(/^#/, '');
+      if (hex.length === 8) hex = hex.slice(2); // отрезаем альфа-канал (FF)
+      if (hex.length === 6) {
+        return this.classifyHexToCategory(hex);
+      }
+    }
+
+    // 2. Если в Excel выбран стандартный цвет из палитры темы (theme)
+    if (fg.theme !== undefined) {
+      // Стандартные индексы темы Office: 5 = Акцент 2 (Красный/Оранжевый), 7 = Акцент 4 (Жёлтый/Золотой), 9 = Акцент 6 (Зелёный)
+      if (fg.theme === 7) return 'yellow';
+      if (fg.theme === 9) return 'green';
+    }
+
+    return null;
+  }
+
+  /**
+   * Классифицирует любой HEX-цвет в 'red', 'yellow' или 'green' через модель HSL
+   */
+  static classifyHexToCategory(hex) {
+    const r = parseInt(hex.slice(0, 2), 16) / 255;
+    const g = parseInt(hex.slice(2, 4), 16) / 255;
+    const b = parseInt(hex.slice(4, 6), 16) / 255;
+
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return null;
+
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    const d = max - min;
+
+    // Отсеиваем белый, чёрный и серые оттенки (низкая насыщенность или экстремальная яркость)
+    if (d === 0 || l > 0.94 || l < 0.12) return null;
+
+    const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (s < 0.22) return null; // Слишком бледный / серый оттенок
+
+    // Вычисляем угол оттенка Hue (0..360 градусов)
+    let h = 0;
+    if (max === r) {
+      h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    } else if (max === g) {
+      h = ((b - r) / d + 2) * 60;
+    } else {
+      h = ((r - g) / d + 4) * 60;
+    }
+
+    // Диапазоны оттенков:
+
+    // Жёлтый / Янтарный / Лимонный: 23°..72°
+    if (h > 22 && h <= 72) return 'yellow';
+
+    // Зелёный / Салатовый / Изумрудный: 73°..168°
+    if (h > 72 && h <= 168) return 'green';
+
+    return null;
+  }
+  /**
    * Получение ячейки по 1-based координатам (row, col)
    */
   static getCell(sheet, row, col) {

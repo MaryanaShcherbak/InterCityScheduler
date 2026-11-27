@@ -159,7 +159,13 @@ export class Schedule {
       }
       this.points.push(pt);
     });
-
+    // Маркировка цветом в 5-й колонке (колонка E - Маршрут)
+    const routeColor = ExcelHelpers.getCellColorCategory(sheet, row, 5);
+    if (routeColor) {
+      this.rowColorMark = routeColor; // 'red' | 'yellow' | 'green'
+      if (routeColor === 'yellow') this.changed = true;
+      if (routeColor === 'green') this.isNew = true;
+    }
     this.distance = parseFloat(ExcelHelpers.getValue(sheet, row, 186)) || 0;
     this.region = String(ExcelHelpers.getValue(sheet, row, 188));
     this.deliveryType = String(ExcelHelpers.getValue(sheet, row, 189));
@@ -183,7 +189,22 @@ export class Schedule {
       this.changedFields = String(ExcelHelpers.getValue(sheet, row, 220)).split(",");
       this.changed = true;
     }
+    // --- Зміни (колонка 220 / HL + проверка жёлтой заливки ячейки) ---
+    const changedCell = sheet[XLSX.utils.encode_cell({ r: row - 1, c: 219 })];
+    if (changedCell && changedCell.v) {
+      this.changedFields = String(changedCell.v)
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+      this.changed = true;
+    }
 
+    // Проверяем цвет заливки строки (актуально для файлов Світлофор)
+    const sampleCell = sheet[XLSX.utils.encode_cell({ r: row - 1, c: 4 })] || sheet[XLSX.utils.encode_cell({ r: row - 1, c: 0 })];
+    const fgRgb = sampleCell?.s?.fgColor?.rgb || sampleCell?.s?.bgColor?.rgb || "";
+    if (fgRgb.toUpperCase().endsWith("FFFF00")) {
+      this.changed = true;
+    }
     if (this.mon) this.astroDay = 1;
     if (this.tue) this.astroDay = 2;
     if (this.wed) this.astroDay = 3;
@@ -245,7 +266,13 @@ export class Schedule {
       pt.distance = 0;
       this.points.push(pt);
     }
-
+    // Маркировка цветом в 11-й колонке (колонка K - Маршрут)
+    const routeColor = ExcelHelpers.getCellColorCategory(sheet, row, 11);
+    if (routeColor) {
+      this.rowColorMark = routeColor; // 'red' | 'yellow' | 'green'
+      if (routeColor === 'yellow') this.changed = true;
+      if (routeColor === 'green') this.isNew = true;
+    }
     this.deliveryType = "Міжрегіональна";
     let veh = String(ExcelHelpers.getValue(sheet, row, 9));
     this.vehicleType = veh === "БДФ" ? "Шасі BDF" : veh;

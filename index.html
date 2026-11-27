@@ -125,17 +125,30 @@
           <option value="Ні">Ні</option>
         </select>
       </div>
+      <div class="filter-item">
+        <label for="fStatusSort">Сортування за станом</label>
+        <select id="fStatusSort">
+          <option value="">За замовчуванням</option>
+          <option value="all_modified">Всі зі змінами нагору (Закриті → Нові → Змінені)</option>
+          <option value="closed">Спочатку закриті (Червоні)</option>
+          <option value="new">Спочатку створені (Зелені)</option>
+          <option value="changed">Спочатку змінені (Жовті)</option>
+        </select>
+      </div>
       <div class="filter-item filter-checkbox-item">
         <label class="chk-label">
           <input type="checkbox" id="fChanged"> Лише зі змінами
         </label>
       </div>
+
       <div class="filter-buttons">
         <button id="applyFiltersBtn" class="btn btn-filter-apply" title="Застосувати фільтри">✔</button>
         <button id="clearFiltersBtn" class="btn btn-filter-clear" title="Очистити фільтри">✖</button>
       </div>
     </div>
+
   </fieldset>
+
   <!-- Таблица графиков -->
   <main class="grid-container">
     <table id="schedulesTable">
@@ -217,12 +230,18 @@
             </div>
             <div class="form-row">
               <label for="sfStartDate">Початок:</label>
-              <input type="datetime-local" id="sfStartDate">
+              <div class="input-with-clear">
+                <input type="text" id="sfStartDate" placeholder="ДД.ММ.РРРР 00:00" maxlength="16">
+                <input type="date" id="sfStartDatePicker" class="hidden-date-picker" tabindex="-1">
+                <button type="button" id="sfStartDateCalBtn" title="Обрати дату в календарі">📅</button>
+              </div>
             </div>
             <div class="form-row">
               <label for="sfEndDate">Завершення:</label>
               <div class="input-with-clear">
-                <input type="datetime-local" id="sfEndDate">
+                <input type="text" id="sfEndDate" placeholder="ДД.ММ.РРРР 00:00" maxlength="16">
+                <input type="date" id="sfEndDatePicker" class="hidden-date-picker" tabindex="-1">
+                <button type="button" id="sfEndDateCalBtn" title="Обрати дату в календарі">📅</button>
                 <button type="button" id="sfClearEndDateBtn" title="Очистити дату завершення">✖</button>
               </div>
             </div>

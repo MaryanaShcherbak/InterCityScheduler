@@ -8,7 +8,11 @@ export class ExcelReader {
    */
   static async readWorkbook(file, dictionaries) {
     const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
+    const workbook = XLSX.read(buffer, {
+      type: 'array',
+      cellDates: false,
+      cellStyles: true
+    });
     const firstSheetName = workbook.SheetNames[0];
     const sheet = workbook.Sheets[firstSheetName];
 

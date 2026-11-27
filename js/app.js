@@ -16,6 +16,7 @@ let lastClickedIndex = -1;
 // Состояние редактирования в SchedForm
 let currentEditingSchedule = null;
 let currentEditingIndex = -1;
+let isCreatingSchedule = false; // true только при создании нового или копировании
 let localPoints = [];
 
 // --- ЭЛЕМЕНТЫ ОСНОВНОГО ИНТЕРФЕЙСА ---
@@ -364,7 +365,55 @@ function ensureTableHeader() {
       th.className = `th-T${colCfg.pointIdx}`;
     }
     th.textContent = colCfg.title;
+    // Вспомогательная функция обновления стрелок ▲ / ▼ в заголовках
+    function updateHeaderSortIndicators() {
+      const ths = schedulesTable.querySelectorAll('thead th');
+      ths.forEach((th, idx) => {
+        const baseTitle = TABLE_COLUMNS[idx]?.title || "";
+        if (currentSortColumn === TABLE_COLUMNS[idx]?.key) {
+          th.childNodes[0].nodeValue = `${baseTitle} ${currentSortAsc ? '▲' : '▼'}`;
+        } else if (th.childNodes[0]) {
+          th.childNodes[0].nodeValue = baseTitle;
+        }
+      });
+    }
 
+    // Сортировка при клике по заголовку колонки
+    function sortByColumn(colKey) {
+      if (currentSortColumn === colKey) {
+        currentSortAsc = !currentSortAsc;
+      } else {
+        currentSortColumn = colKey;
+        currentSortAsc = true;
+      }
+
+      schedulesFiltered = [...schedulesFiltered].sort((a, b) => {
+        let valA = a[colKey];
+        let valB = b[colKey];
+
+        if (valA instanceof Date) valA = valA.getTime();
+        if (valB instanceof Date) valB = valB.getTime();
+
+        if (valA == null) valA = '';
+        if (valB == null) valB = '';
+
+        let cmp = 0;
+        if (typeof valA === 'number' && typeof valB === 'number') {
+          cmp = valA - valB;
+        } else if (typeof valA === 'boolean' && typeof valB === 'boolean') {
+          cmp = (valA === valB) ? 0 : (valA ? -1 : 1);
+        } else {
+          cmp = String(valA).localeCompare(String(valB), 'uk');
+        }
+
+        return currentSortAsc ? cmp : -cmp;
+      });
+
+      selectedIndices.clear();
+      lastClickedIndex = -1;
+      updateHeaderSortIndicators();
+      initVirtualTable(schedulesFiltered, true);
+    }
     // 3. Ползунок растягивания мышкой
     const resizer = document.createElement('div');
     resizer.className = 'col-resizer';
@@ -398,7 +447,10 @@ function ensureTableHeader() {
       document.addEventListener('mousemove', onMouseMove);
       document.addEventListener('mouseup', onMouseUp);
     });
-
+    th.addEventListener('click', (e) => {
+      if (e.target.classList.contains('col-resizer')) return;
+      sortByColumn(colCfg.key);
+    });
     th.appendChild(resizer);
     tr.appendChild(th);
   });
@@ -449,11 +501,11 @@ function renderVisibleRows() {
 function getRowHtml(s, index) {
   let rowStyle = "";
   if (s.endDate && !isNaN(s.endDate.getTime())) {
-    rowStyle = 'style="background-color: #fa8072;"';
-  } else if (s.isNew) {
-    rowStyle = 'style="background-color: #90ee90;"';
-  } else if (s.changed) {
-    rowStyle = 'style="background-color: #ffff00;"';
+    rowStyle = 'style="background-color: #fa8072;"'; // Красный (Salmon)
+  } else if (s.isNew || s.rowColorMark === 'green') {
+    rowStyle = 'style="background-color: #90ee90;"'; // Зелёный (LightGreen)
+  } else if (s.changed || s.rowColorMark === 'yellow') {
+    rowStyle = 'style="background-color: #ffff00;"'; // Жёлтый (Yellow)
   }
 
   const isSelected = selectedIndices.has(index) ? "selected-row" : "";
@@ -631,7 +683,7 @@ btnCreateNew?.addEventListener('click', () => {
     normalizeTimes() {}
   };
 
-  openSchedModal(newSched, -1);
+  openSchedModal(newSched, -1, true);
 });
 
 btnCreateCopy?.addEventListener('click', () => {
@@ -643,7 +695,7 @@ btnCreateCopy?.addEventListener('click', () => {
 
   const baseSched = currentDataToRender[targetIndex];
   const copiedSched = cloneSchedule(baseSched);
-  openSchedModal(copiedSched, targetIndex);
+  openSchedModal(copiedSched, targetIndex, true);
 });
 
 btnDeleteSched?.addEventListener('click', () => {
@@ -821,6 +873,9 @@ function filterSchedules() {
   selectedIndices.clear();
   lastClickedIndex = -1;
   if (statusInfo) statusInfo.textContent = `Відображено: ${schedulesFiltered.length} з ${schedules.length}`;
+  if (fStatusSort && fStatusSort.value) {
+  schedulesFiltered = applyStatusSort(schedulesFiltered, fStatusSort.value);
+  }
   initVirtualTable(schedulesFiltered, true);
 }
 
@@ -844,15 +899,73 @@ function clearFilters() {
   lastClickedIndex = -1;
   if (statusInfo) statusInfo.textContent = `Успішно завантажено графіків: ${schedules.length}`;
   initVirtualTable(schedules, true);
+  if (fStatusSort) fStatusSort.value = "";
+  currentSortColumn = null;
+  updateHeaderSortIndicators();
 }
 
 applyFiltersBtn?.addEventListener('click', filterSchedules);
 clearFiltersBtn?.addEventListener('click', clearFilters);
+const fStatusSort = document.getElementById('fStatusSort');
 
+let currentSortColumn = null;
+let currentSortAsc = true;
+
+// Определение приоритета состояния строки (1 - Закрыт, 2 - Новый, 3 - Изменён, 4 - Обычный)
+function getScheduleStatusRank(s) {
+  if (s.endDate && !isNaN(new Date(s.endDate).getTime())) return 1; // Красные
+  if (s.isNew || s.rowColorMark === 'green') return 2;                                            // Зелёные
+  if (s.changed || s.rowColorMark === 'yellow') return 3;                                          // Жёлтые
+  return 4;                                                                                        // Обычные
+}
+
+// Сортировка массива по выбранному режиму состояния
+function applyStatusSort(list, mode) {
+  if (!mode) return list;
+
+  return [...list].sort((a, b) => {
+    const rankA = getScheduleStatusRank(a);
+    const rankB = getScheduleStatusRank(b);
+
+    if (mode === 'closed') {
+      const aMatch = rankA === 1 ? 0 : 1;
+      const bMatch = rankB === 1 ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+    } else if (mode === 'new') {
+      const aMatch = rankA === 2 ? 0 : 1;
+      const bMatch = rankB === 2 ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+    } else if (mode === 'changed') {
+      const aMatch = rankA === 3 ? 0 : 1;
+      const bMatch = rankB === 3 ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+    } else if (mode === 'all_modified') {
+      if (rankA !== rankB) return rankA - rankB;
+    }
+
+    return 0;
+  });
+}
+
+// Мгновенная пересортировка при смене значения в выпадающем списке
+fStatusSort?.addEventListener('change', () => {
+  currentSortColumn = null;
+  updateHeaderSortIndicators();
+
+  if (fStatusSort.value === '') {
+    filterSchedules(); // Возвращаем стандартную сортировку
+  } else {
+    schedulesFiltered = applyStatusSort(schedulesFiltered, fStatusSort.value);
+    selectedIndices.clear();
+    lastClickedIndex = -1;
+    initVirtualTable(schedulesFiltered, true);
+  }
+});
 // --- 7. МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ SCHEDFORM ---
-function openSchedModal(sched, index) {
+function openSchedModal(sched, index, isCreate = false) {
   currentEditingSchedule = sched;
   currentEditingIndex = index;
+  isCreatingSchedule = isCreate;
   schedModalTitle.textContent = `Графік: ${sched.grf || sched.name || "Новий"}`;
 
   copySelectOptions(fVehType, sfVehType);
@@ -911,15 +1024,89 @@ function copySelectOptions(sourceSelect, targetSelect) {
   }
 }
 
+// Форматирование Date в "ДД.ММ.РРРР ГГ:ХХ" (24 часа, без AM/PM)
 function toInputDateTime(d) {
   if (!d || !(d instanceof Date) || isNaN(d.getTime())) return "";
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
   const hours = String(d.getHours()).padStart(2, '0');
   const minutes = String(d.getMinutes()).padStart(2, '0');
-  return `${year}-${month}-${day}T${hours}:${minutes}`;
+  return `${day}.${month}.${year} ${hours}:${minutes}`;
 }
+
+// Парсинг строки "ДД.ММ.РРРР ГГ:ХХ" (или "ДД.ММ.РРРР") обратно в объект Date
+function parseDateTimeInput(str) {
+  if (!str || !str.trim()) return null;
+  const clean = str.trim();
+
+  // Поддержка форматов "25.10.2026 16:10" или "25.10.2026"
+  const match = clean.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+(\d{1,2}):(\d{1,2}))?$/);
+  if (match) {
+    const day = parseInt(match[1], 10);
+    const month = parseInt(match[2], 10) - 1;
+    const year = parseInt(match[3], 10);
+    const hours = match[4] !== undefined ? Math.min(23, parseInt(match[4], 10)) : 0;
+    const minutes = match[5] !== undefined ? Math.min(59, parseInt(match[5], 10)) : 0;
+    const dt = new Date(year, month, day, hours, minutes, 0);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+
+  // Резервный разбор ISO-формата
+  const fallback = new Date(clean);
+  return isNaN(fallback.getTime()) ? null : fallback;
+}
+
+// Подключение автоформата при вводе с клавиатуры и кнопки календаря
+function setupDateTimeField(textInput, pickerInput, calBtn) {
+  // Автоподстановка точек, пробела и двоеточия при потере фокуса (напр. 251020261610 -> 25.10.2026 16:10)
+  textInput?.addEventListener('blur', () => {
+    const digits = textInput.value.replace(/\D/g, '');
+    if (digits.length === 8) {
+      textInput.value = `${digits.slice(0, 2)}.${digits.slice(2, 4)}.${digits.slice(4, 8)} 00:00`;
+    } else if (digits.length === 12) {
+      const h = Math.min(23, parseInt(digits.slice(8, 10), 10));
+      const m = Math.min(59, parseInt(digits.slice(10, 12), 10));
+      textInput.value = `${digits.slice(0, 2)}.${digits.slice(2, 4)}.${digits.slice(4, 8)} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+  });
+
+  // Открытие календаря по кнопке 📅
+  calBtn?.addEventListener('click', () => {
+    const currentDt = parseDateTimeInput(textInput.value) || new Date();
+    const yyyy = currentDt.getFullYear();
+    const mm = String(currentDt.getMonth() + 1).padStart(2, '0');
+    const dd = String(currentDt.getDate()).padStart(2, '0');
+    pickerInput.value = `${yyyy}-${mm}-${dd}`;
+
+    if (pickerInput.showPicker) {
+      pickerInput.showPicker();
+    } else {
+      pickerInput.click();
+    }
+  });
+
+  // Подстановка выбранной в календаре даты с сохранением времени (или 00:00 по умолчанию)
+  pickerInput?.addEventListener('change', () => {
+    if (!pickerInput.value) return;
+    const [yyyy, mm, dd] = pickerInput.value.split('-');
+    const existingDt = parseDateTimeInput(textInput.value);
+    const hh = existingDt ? String(existingDt.getHours()).padStart(2, '0') : '00';
+    const min = existingDt ? String(existingDt.getMinutes()).padStart(2, '0') : '00';
+    textInput.value = `${dd}.${mm}.${yyyy} ${hh}:${min}`;
+  });
+}
+
+setupDateTimeField(
+  sfStartDate,
+  document.getElementById('sfStartDatePicker'),
+  document.getElementById('sfStartDateCalBtn')
+);
+setupDateTimeField(
+  sfEndDate,
+  document.getElementById('sfEndDatePicker'),
+  document.getElementById('sfEndDateCalBtn')
+);
 
 function renderLocalPointsTable() {
   sfPointsTableBody.innerHTML = "";
@@ -1025,7 +1212,17 @@ sfMovingType?.addEventListener('change', fillNumber);
 
 saveSchedBtn?.addEventListener('click', () => {
   if (!currentEditingSchedule) return;
+const parsedStart = parseDateTimeInput(sfStartDate.value);
+  if (!parsedStart) {
+    alert("Некоректний формат дати початку! Використовуйте ДД.ММ.РРРР ГГ:ХХ");
+    return;
+  }
 
+  const parsedEnd = sfEndDate.value.trim() ? parseDateTimeInput(sfEndDate.value) : null;
+  if (sfEndDate.value.trim() && !parsedEnd) {
+    alert("Некоректний формат дати завершення! Використовуйте ДД.ММ.РРРР ГГ:ХХ");
+    return;
+  }
 const rows = sfPointsTableBody.querySelectorAll('tr');
   for (let i = 0; i < rows.length; i++) {
     const tr = rows[i];
@@ -1071,7 +1268,7 @@ const rows = sfPointsTableBody.querySelectorAll('tr');
     return;
   }
 
-const sched = currentEditingSchedule;
+  const sched = currentEditingSchedule;
   const p0 = localPoints[0];
   const pLast = localPoints[localPoints.length - 1];
 
@@ -1134,7 +1331,7 @@ const sched = currentEditingSchedule;
   if (sfLogSat.checked) selDays.push(6);
   if (sfLogSun.checked) selDays.push(7);
 
-  if (sched.isNew) {
+if (isCreatingSchedule) {
     selDays.forEach((d, idx) => {
       const s = (idx === 0) ? sched : cloneSchedule(sched);
 
@@ -1145,8 +1342,8 @@ const sched = currentEditingSchedule;
       }));
       s.setRoute();
 
-      s.startDate = sfStartDate.value ? new Date(sfStartDate.value) : new Date();
-      s.endDate = sfEndDate.value ? new Date(sfEndDate.value) : null;
+      s.startDate = parsedStart;
+      s.endDate = parsedEnd;
       s.vehicleType = sfVehType.value;
       s.deliveryType = sfDeliveryType.value;
       s.movingType = sfMovingType.value;
@@ -1209,10 +1406,46 @@ const sched = currentEditingSchedule;
       }
     });
   } else {
+    if (sched.points) {
+      const lastIdx = localPoints.length - 1;
+      for (let i = 0; i < lastIdx; i++) {
+        const oldPt = sched.points[i];
+        const newPt = localPoints[i];
+        if (!oldPt) continue;
+
+        if (formatTime(oldPt.arrival) !== formatTime(newPt.arrival)) {
+          const f = `T${i * 2 + 1}`;
+          if (!sched.changedFields.includes(f)) sched.changedFields.push(f);
+        }
+        if (formatTime(oldPt.departure) !== formatTime(newPt.departure)) {
+          const f = `T${i * 2 + 2}`;
+          if (!sched.changedFields.includes(f)) sched.changedFields.push(f);
+        }
+      }
+
+      const oldLast = sched.points[sched.points.length - 1];
+      const newLast = localPoints[lastIdx];
+      if (oldLast && newLast) {
+        if (formatTime(oldLast.arrival) !== formatTime(newLast.arrival) && !sched.changedFields.includes("T23")) {
+          sched.changedFields.push("T23");
+        }
+        if (formatTime(oldLast.departure) !== formatTime(newLast.departure) && !sched.changedFields.includes("T24")) {
+          sched.changedFields.push("T24");
+        }
+      }
+    }
+
+    // Фиксируем изменение даты закрытия (EndDate) для корректной выгрузки в Світлофор
+    const oldEndTime = (sched.endDate instanceof Date && !isNaN(sched.endDate.getTime())) ? sched.endDate.getTime() : null;
+    const newEndTime = parsedEnd ? parsedEnd.getTime() : null;
+    if (oldEndTime !== newEndTime && !sched.changedFields.includes("EndDate")) {
+      sched.changedFields.push("EndDate");
+    }
+
     sched.points = localPoints;
     sched.setRoute();
-    sched.startDate = sfStartDate.value ? new Date(sfStartDate.value) : sched.startDate;
-    sched.endDate = sfEndDate.value ? new Date(sfEndDate.value) : null;
+    sched.startDate = parsedStart;
+    sched.endDate = parsedEnd;
     sched.vehicleType = sfVehType.value;
     sched.deliveryType = sfDeliveryType.value;
     sched.movingType = sfMovingType.value;
@@ -1282,12 +1515,29 @@ function getTimeDiffMinutes(d1, d2) {
 }
 
 function cloneSchedule(src) {
-  const s = Object.assign(Object.create(Object.getPrototypeOf(src)), src);
+  // Создаём экземпляр того же класса (Schedule) или обычный объект
+  const proto = Object.getPrototypeOf(src);
+  const s = (proto && proto !== Object.prototype) ? new src.constructor() : {};
+
+  // Копируем только записываемые свойства, обходя геттеры (get-only)
+  for (const key of Object.keys(src)) {
+    const val = src[key];
+    if (val instanceof Date) {
+      s[key] = new Date(val.getTime());
+    } else if (Array.isArray(val)) {
+      s[key] = val.map(item => (item && typeof item === 'object') ? { ...item } : item);
+    } else {
+      s[key] = val;
+    }
+  }
+
+  // Глубокое копирование точек маршрута
   s.points = (src.points || []).map(p => ({
     ...p,
     arrival: p.arrival ? new Date(p.arrival.getTime()) : null,
     departure: p.departure ? new Date(p.departure.getTime()) : null
   }));
+
   s.changedFields = [];
   s.grf = "";
   s.isNew = true;
